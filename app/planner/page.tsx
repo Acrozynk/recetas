@@ -527,15 +527,28 @@ export default function PlannerPage() {
     if (plan.plan_date === targetDate && plan.meal_type === targetMealType) return;
 
     try {
-      const { error } = await supabase
-        .from("meal_plans")
-        .update({
-          plan_date: targetDate,
-          meal_type: targetMealType,
-        })
-        .eq("id", plan.id);
+      const runPlans = findConsecutiveMealPlanRun(mealPlans, plan.id);
+      const isMovingRunStart =
+        plan.plan_date !== targetDate &&
+        runPlans.length > 1 &&
+        runPlans[0]?.id === plan.id;
+      const plansToMove = isMovingRunStart ? runPlans : [plan];
 
-      if (error) throw error;
+      const results = await Promise.all(
+        plansToMove.map((runPlan, index) =>
+          supabase
+            .from("meal_plans")
+            .update({
+              plan_date: isMovingRunStart
+                ? addCalendarDays(targetDate, index)
+                : targetDate,
+              meal_type: targetMealType,
+            })
+            .eq("id", runPlan.id)
+        )
+      );
+      const failedUpdate = results.find(({ error }) => error);
+      if (failedUpdate?.error) throw failedUpdate.error;
 
       if (navigator.vibrate) {
         navigator.vibrate(100);
