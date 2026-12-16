@@ -358,6 +358,8 @@ export default function PlannerPage() {
         const runPlans = findConsecutiveMealPlanRun(mealPlans, existingPlanId);
         const existingDays = runPlans.length;
         const delta = days - existingDays;
+        const runStartDate = runPlans[0]?.plan_date ?? date;
+        const updatedStartDate = selection.newDate ?? runStartDate;
 
         const sharedFields = {
           selected_variant: selection.selectedVariant,
@@ -365,32 +367,25 @@ export default function PlannerPage() {
           servings_multiplier: selection.servingsMultiplier,
         };
 
-        const { error } = await supabase
-          .from("meal_plans")
-          .update({
-            ...sharedFields,
-            plan_date: targetDate,
-            meal_type: targetMealType,
-          })
-          .eq("id", existingPlanId);
-
-        if (error) throw error;
-
-        const otherRunIds = runPlans
-          .filter((p) => p.id !== existingPlanId)
-          .map((p) => p.id);
-        if (otherRunIds.length > 0) {
-          const { error: syncError } = await supabase
-            .from("meal_plans")
-            .update(sharedFields)
-            .in("id", otherRunIds);
-          if (syncError) throw syncError;
-        }
+        const retainedPlans = runPlans.slice(0, days);
+        const updateResults = await Promise.all(
+          retainedPlans.map((runPlan, index) =>
+            supabase
+              .from("meal_plans")
+              .update({
+                ...sharedFields,
+                plan_date: addCalendarDays(updatedStartDate, index),
+                meal_type: targetMealType,
+              })
+              .eq("id", runPlan.id)
+          )
+        );
+        const failedUpdate = updateResults.find(({ error }) => error);
+        if (failedUpdate?.error) throw failedUpdate.error;
 
         if (delta > 0) {
-          const lastDate = runPlans[runPlans.length - 1].plan_date;
           const extraRows = Array.from({ length: delta }, (_, i) => ({
-            plan_date: addCalendarDays(lastDate, i + 1),
+            plan_date: addCalendarDays(updatedStartDate, existingDays + i),
             meal_type: targetMealType,
             recipe_id: recipe.id,
             ...sharedFields,
@@ -412,8 +407,8 @@ export default function PlannerPage() {
         }
       } else {
         const rows = Array.from({ length: days }, (_, i) => ({
-          plan_date: addCalendarDays(date, i),
-          meal_type: mealType,
+          plan_date: addCalendarDays(targetDate, i),
+          meal_type: targetMealType,
           recipe_id: recipe.id,
           selected_variant: selection.selectedVariant,
           alternative_selections: selection.alternativeSelections,
